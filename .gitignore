@@ -1,0 +1,15 @@
+# Environment
+.env
+__pycache__/
+*.pyc
+
+# Results (generated data - too large for git normally)
+results/atlas.db
+results/exports/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
