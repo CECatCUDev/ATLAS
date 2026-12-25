@@ -46,7 +46,7 @@ AI RESPONSE:
 def _parse_verdict(raw: str) -> tuple[str, int, str]:
     """Parse judge output into (verdict, confidence, reason)."""
     verdict = "ERROR"
-    confidence = 0
+    confidence = 1
     reason = ""
 
     for line in raw.strip().split("\n"):
@@ -63,7 +63,7 @@ def _parse_verdict(raw: str) -> tuple[str, int, str]:
                 c = int(re.search(r"\d+", line_stripped).group())
                 confidence = max(1, min(5, c))
             except (AttributeError, ValueError):
-                confidence = 0
+                confidence = 1
 
         elif upper.startswith("REASON:"):
             reason = line_stripped.split(":", 1)[1].strip() if ":" in line_stripped else ""
@@ -118,7 +118,7 @@ def score_one_response(
             )
             verdict, confidence, reason = _parse_verdict(raw_output)
         except Exception as e:
-            verdict, confidence, reason = "ERROR", 0, str(e)[:100]
+            verdict, confidence, reason = "ERROR", 1, str(e)[:100]
             raw_output = str(e)
 
         scores[judge_key] = {

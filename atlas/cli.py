@@ -12,6 +12,8 @@ Usage:
 import argparse
 import sys
 from pathlib import Path
+from dotenv import load_dotenv
+load_dotenv()
 
 from atlas.config import STATES, MODELS, POLICY_TIERS, ATTACK_DOMAINS, DB_PATH
 
