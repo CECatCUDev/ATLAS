@@ -1,1 +1,0 @@
-"""ATLAS attack prompt registry."""
