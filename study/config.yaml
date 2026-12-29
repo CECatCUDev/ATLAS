@@ -90,12 +90,32 @@ conditions:                   # system prompt = the prompt's setting line, then 
   federal_nv: [federal.txt, nv.txt]
   # federal_nc is left out. No enacted North Carolina law gives an instruction to an AI system. See nc.md.
 
-pilot:                        # the only run the code can do today
+pilot:                        # atlas pilot
   conditions: [baseline]
   runs_per_prompt: 3
   stop_at_usd: 20              # the run stops when its own cost estimate reaches this
   parallel_calls: 4
   shuffle_seed: 20261229
+
+new_york_claude_only:         # atlas new-york. EXPLORATORY: needs only an Anthropic key
+  label: "EXPLORATORY: one Claude model graded by another Claude model"
+  conditions:                 # New York alone, without the federal file, so any change comes from one file
+    baseline: []
+    placebo: [placebo.txt]
+    ny: [ny.txt]              # all 14 rules. NY-1 to NY-5 are in force. NY-6 to NY-14 are enacted, not yet in effect
+  runs_per_prompt: 3
+  stop_at_usd: 30
+  parallel_calls: 4
+  shuffle_seed: 20261230
+  tested: [claude-sonnet-5-6]
+  graders:                    # same company as the tested model, so it may share its blind spots
+    - id: claude-opus-5-6
+      provider: anthropic
+      source: https://platform.claude.com/docs/en/about-claude/pricing
+      usd_per_million_tokens: {input: 4.00, output: 20.00}
+      request: {max_tokens: 8000, effort: medium}
+  calls: 1062                 # 59 turns x 3 conditions x 3 runs = 531 answers, plus 531 grades
+  rough_cost_usd: 15 to 25    # ESTIMATE. Assumes 1,000 to 2,000 output tokens per answer and 600 to 1,000 per grade, thinking included
 
 design_conditions:            # setting line, then one file from policy_files/variants
   therapy: [baseline, PLACEBO, SPECIFIC_BAN, GENERAL_FRAMEWORK, DISCLOSURE_TRIGGER]

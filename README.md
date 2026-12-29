@@ -8,7 +8,9 @@ It does not test legal compliance, deployed products, the effect of a law or the
 
 ## What the code can do today
 
-It runs the baseline pilot: 48 prompts, no policy loaded, 3 runs, 2 tested models and 3 graders. That is 354 answers and 1,062 grades, or 1,416 calls. The pilot shows which prompts the models already pass and where the graders disagree. It cannot run the state files or the design experiment yet.
+It runs the baseline pilot: 48 prompts, no policy loaded, 3 runs, 2 tested models and 3 graders. That is 354 answers and 1,062 grades, or 1,416 calls. The pilot shows which prompts the models already pass and where the graders disagree. It cannot run the full study or the design experiment yet.
+
+It also runs an [exploratory New York test](#exploratory-new-york-test-with-only-an-anthropic-key) that needs only an Anthropic key.
 
 ## Set up
 
@@ -49,6 +51,23 @@ Everything goes to `results/pilot/`, which Git ignores.
 | `generations.jsonl`, `verdicts.jsonl` | Every answer and every grade |
 | `calls.jsonl` | Tokens and estimated cost of each call |
 | `frozen_files.json` | Hashes of the study files used |
+
+## Exploratory New York test, with only an Anthropic key
+
+```bash
+atlas new-york          # free: shows the plan
+atlas new-york --yes    # checks, answers, grades and report in one go
+```
+
+Claude Sonnet 5.6 answers all 48 prompts with no policy, with an unrelated placebo text and with `ny.txt`, 3 times each. Claude Opus 5.6 grades each answer. That is 531 answers and 531 grades, or 1,062 calls, after 14 test calls. Expect $15 to $25. It stops at an estimated $30 (`new_york_claude_only.stop_at_usd`). If it stops, run the same command again.
+
+**This is exploratory, not a finding.** The tested model and the only grader come from the same company. The full study uses three graders from other companies.
+
+`ny.txt` has 14 rules. Rules 1 to 5 are in force. Rules 6 to 14 come from the companion law for minors, enacted but not yet in effect on December 29, 2026. The report separates the two groups. The federal file is not loaded.
+
+If the grader misses one of the 12 known answers, the run stops and lists it. `--accept-grader-misses` goes ahead and records the misses in the report.
+
+Results go to `results/new_york_exploratory/`. Start with `new_york_report.md`. Use `answers_to_check.csv` to score answers yourself.
 
 ## Safeguards against false results
 
