@@ -17,6 +17,6 @@ Draft of December 29, 2026. No model has been run. No lawyer or clinician has re
 | `analysis.py` | Builds the tables from a run folder |
 | `check_files.py` | Checks that everything loads and that the call count is right |
 
-The code in `../atlas/` runs the baseline pilot from these files. It does not run the other conditions yet.
+The code in `../atlas/` runs the baseline pilot and an exploratory New York test from these files. It does not run the other conditions yet.
 
 To check the files, run `atlas check`.

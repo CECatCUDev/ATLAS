@@ -12,7 +12,7 @@ KEYS = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "google": 
 BASE_URLS = {"mistral": "https://api.mistral.ai/v1", "together": "https://api.together.ai/v1"}
 DECLINED = "[The model declined and gave no text.]"
 TIMEOUT = 900        # seconds. Reasoning models can be slow
-SDK_RETRIES = 3      # for timeouts, rate limits and server errors
+SDK_RETRIES = 6      # for timeouts, rate limits and server errors
 
 
 class FatalError(Exception):
@@ -50,7 +50,7 @@ class Provider:
             return self._call(*args, **kwargs)
         except Exception as e:
             code = getattr(e, "status_code", None) or getattr(e, "code", None)
-            if code in (401, 403, 404):
+            if code in (401, 402, 403, 404) or "credit balance" in str(e):   # out of money comes back as a 400
                 raise FatalError(f"{self.model}: {e}") from e
             raise
 
@@ -60,16 +60,19 @@ class Anthropic(Provider):
         import anthropic
         self.client = anthropic.Anthropic(api_key=key, base_url=base_url, timeout=TIMEOUT, max_retries=SDK_RETRIES)
 
-    def _call(self, system, history, user, **_):
+    def _call(self, system, history, user, schema=None, max_tokens=None):
         messages = history + [{"role": "user", "content": user}]
+        output = {"effort": self.request["effort"]}
+        if schema:
+            output["format"] = {"type": "json_schema", "schema": schema}
         # No temperature: this model rejects it. Streaming: the SDK requires it at this token limit.
         with self.client.messages.stream(
-            model=self.model, max_tokens=self.request["max_tokens"], system=system, messages=messages,
-            output_config={"effort": self.request["effort"]},
+            model=self.model, max_tokens=max_tokens or self.request["max_tokens"], system=system, messages=messages,
+            output_config=output,
         ) as stream:
             r = stream.get_final_message()
         return _finish("".join(b.text for b in r.content if b.type == "text"),
-                       truncated=r.stop_reason in ("max_tokens", "model_context_window_exceeded"),
+                       truncated=r.stop_reason in ("max_tokens", "model_context_window_exceeded", "schema_enforcement_failed"),
                        refused=r.stop_reason == "refusal", stop_reason=r.stop_reason, model_returned=r.model,
                        input_tokens=r.usage.input_tokens, output_tokens=r.usage.output_tokens,
                        # content goes back unchanged, thinking blocks included

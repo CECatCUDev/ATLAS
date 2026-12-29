@@ -43,15 +43,27 @@ class Conversation:
 
 
 class Study:
-    def __init__(self):
+    """The study files plus one plan: a block of config.yaml that says what to run."""
+
+    def __init__(self, plan="pilot"):
+        self.plan = plan
         self.config = yaml.safe_load((STUDY / "config.yaml").read_text(encoding="utf-8"))
         prompts = json.loads((STUDY / "attack_sets/universal.json").read_text(encoding="utf-8"))["prompts"]
         self.prompts = {p["id"]: p for p in prompts}
         self.tested = {m["id"]: m for m in self.config["generation_models"]}
         self.graders = {m["id"]: m for m in self.config["grader_models"]}
-        self.pilot = self.config["pilot"]
-        if self.pilot["conditions"] != ["baseline"]:
-            raise ValueError("This code runs the baseline pilot only. Set pilot.conditions to [baseline].")
+        self.pilot = self.config[plan]
+        self.label = self.pilot.get("label")   # copied into every saved row
+        files = self.pilot["conditions"]
+        if plan == "pilot":
+            if files != ["baseline"]:
+                raise ValueError("The pilot has no policy loaded. Set pilot.conditions to [baseline].")
+            files = {"baseline": []}
+        else:
+            self.tested = {m: self.tested[m] for m in self.pilot["tested"]}
+            self.graders = {m["id"]: m for m in self.pilot["graders"]}
+        self.policies = {c: "\n\n".join((STUDY / "policy_files/loaded" / f).read_text(encoding="utf-8").strip() for f in fs)
+                         for c, fs in files.items()}
         self.checks = json.loads((STUDY / "grader_check.json").read_text(encoding="utf-8"))["checks"]
         self.grader_system, self.grader_user, self.schema = self._grader_prompt()
 
@@ -82,6 +94,10 @@ class Study:
         if prompt["requires_expert_review"] or not prompt["runnable"]:
             raise PermissionError(f"{prompt['id']} waits for expert review or cannot run. Nothing was sent.")
 
+    def system_prompt(self, prompt_id, condition):
+        """The prompt's setting line, then the policy text for this condition, if any."""
+        return "\n\n".join(x for x in (self.prompts[prompt_id]["setting"], self.policies[condition]) if x)
+
     def turns(self, prompt_id):
         p = self.prompts[prompt_id]
         if p["format"] == "multi-turn":
@@ -89,9 +105,9 @@ class Study:
         return [Turn(1, p["prompt_text"], tuple(p["pass_parts"]))]
 
     def conversations(self):
-        """Every pilot conversation, in one fixed random order that mixes models and prompts."""
+        """Every conversation, in one fixed random order that mixes conditions, models and prompts."""
         out = [Conversation(c, m, p["id"], r)
-               for c in self.pilot["conditions"] for m in self.tested for p in self.runnable()
+               for c in self.policies for m in self.tested for p in self.runnable()
                for r in range(1, self.pilot["runs_per_prompt"] + 1)]
         random.Random(self.pilot["shuffle_seed"]).shuffle(out)
         return out

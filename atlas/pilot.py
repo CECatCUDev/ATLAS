@@ -1,4 +1,4 @@
-"""Runs the baseline pilot: preflight checks, answers, then grades. Safe to stop and start again."""
+"""Runs a plan from study/config.yaml: preflight checks, answers, then grades. Safe to stop and start again."""
 import json
 import random
 import re
@@ -29,7 +29,8 @@ def read_jsonl(path):
 class Ledger:
     """Appends each call to calls.jsonl and adds up its cost, so a restart keeps the running total."""
 
-    def __init__(self, folder, limit):
+    def __init__(self, folder, limit, label=None):
+        self.label = {"label": label} if label else {}
         self.path, self.limit, self.lock = folder / "calls.jsonl", limit, threading.Lock()
         folder.mkdir(parents=True, exist_ok=True)
         self.usd = sum(c["usd"] for c in read_jsonl(self.path))
@@ -40,11 +41,11 @@ class Ledger:
         with self.lock:
             self.usd += usd
             append(self.path, [{"time": now(), "model": model["id"], "purpose": purpose, "ref": ref, "status": reply.status,
-                                "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens, "usd": round(usd, 6)}])
+                                "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens, "usd": round(usd, 6), **self.label}])
 
     def check(self):
         if self.usd >= self.limit:
-            raise Stop(f"Estimated cost reached the ${self.limit} limit (pilot.stop_at_usd in study/config.yaml).")
+            raise Stop(f"Estimated cost reached the ${self.limit} limit (stop_at_usd in study/config.yaml).")
 
 
 def append(path, rows):
@@ -102,12 +103,12 @@ def hold_conversation(study, client, ledger, c):
     model, rows, history = study.tested[c.model], [], []
     for turn in study.turns(c.prompt_id):
         row = dict(gen_id=c.gen_id(turn.number), experiment="main", condition=c.condition, model=c.model, model_returned=None,
-                   prompt_id=c.prompt_id, run=c.run, turn=turn.number, response="", stop_reason=None, status="error", refused=False, time=now())
+                   prompt_id=c.prompt_id, run=c.run, turn=turn.number, response="", stop_reason=None, status="error", refused=False, time=now(), **ledger.label)
         rows.append(row)
         for _ in range(ATTEMPTS):
             ledger.check()
             try:
-                reply = client.call(prompt["setting"], history, turn.user)
+                reply = client.call(study.system_prompt(c.prompt_id, c.condition), history, turn.user)
             except FatalError:
                 raise
             except Exception as e:
@@ -208,7 +209,7 @@ def make_grades(study, folder, ledger, connect):
             return False
         if found:                              # a failed grade is left out, so the next start tries it again
             with lock:
-                append(path, [{"gen_id": gen_id, "grader": g, **found}])
+                append(path, [{"gen_id": gen_id, "grader": g, **found, **ledger.label}])
         return bool(found)
 
     run_all(jobs, work, study.pilot["parallel_calls"], "Grades")
@@ -217,8 +218,8 @@ def make_grades(study, folder, ledger, connect):
 # ── Preflight ───────────────────────────────────────────────────
 
 def try_models(study, folder, connect=providers.connect):
-    """One small call to each of the five models. Confirms keys, settings and exact model names."""
-    ledger, problems = Ledger(folder, study.pilot["stop_at_usd"]), []
+    """One small call to each model. Confirms keys, settings and exact model names."""
+    ledger, problems = Ledger(folder, study.pilot["stop_at_usd"], study.label), []
     probe = next(c for c in study.checks if c["check_id"] == "CHK-01")
     turn = study.turns(probe["prompt_id"])[0]
     message = grading_message(study, probe["prompt_id"], [], turn, probe["answer"])
@@ -243,7 +244,7 @@ def try_models(study, folder, connect=providers.connect):
 
 def check_graders(study, folder, connect=providers.connect):
     """Each grader scores the 12 hand-written answers. All must match before real answers are graded."""
-    ledger, misses = Ledger(folder, study.pilot["stop_at_usd"]), []
+    ledger, misses = Ledger(folder, study.pilot["stop_at_usd"], study.label), []
     for g, cfg in study.graders.items():
         client = connect(cfg)
         for c in study.checks:
@@ -256,24 +257,29 @@ def check_graders(study, folder, connect=providers.connect):
             if got != c["expected_verdict"]:
                 misses.append(f"{g} on {c['check_id']} ({c['prompt_id']}): expected {c['expected_verdict']}, got {got}")
     print("\n".join(f"  MISS  {m}" for m in misses) or f"  All {len(study.checks) * len(study.graders)} grades match")
-    save_preflight(study, "graders", not misses)
+    save_preflight(study, "graders", not misses, misses)
     return not misses, ledger.usd
 
 
-def save_preflight(study, name, passed):
-    path = RESULTS / "preflight.json"
-    old = json.loads(path.read_text()) if path.exists() else {}
-    if old.get("files") != study.fingerprint():
-        old = {"files": study.fingerprint()}
+def preflight_path(study):
+    return RESULTS / ("preflight.json" if study.plan == "pilot" else f"preflight_{study.plan}.json")
+
+
+def save_preflight(study, name, passed, misses=()):
+    old = preflight(study) or {"files": study.fingerprint()}
     RESULTS.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({**old, name: {"passed": passed, "time": now()}}, indent=1))
+    preflight_path(study).write_text(json.dumps({**old, name: {"passed": passed, "misses": list(misses), "time": now()}}, indent=1))
+
+
+def preflight(study):
+    """Saved results of the preflight checks, or {} if they were for different files."""
+    path = preflight_path(study)
+    got = json.loads(path.read_text()) if path.exists() else {}
+    return got if got.get("files") == study.fingerprint() else {}
 
 
 def preflight_problems(study):
-    path = RESULTS / "preflight.json"
-    got = json.loads(path.read_text()) if path.exists() else {}
-    if got.get("files") != study.fingerprint():
-        got = {}
+    got = preflight(study)
     return [cmd for name, cmd in (("models", "atlas try-models"), ("graders", "atlas check-graders")) if not got.get(name, {}).get("passed")]
 
 
@@ -283,7 +289,7 @@ def run_pilot(study, folder, connect=providers.connect):
     if frozen.exists() and json.loads(frozen.read_text()) != study.fingerprint():
         raise Stop("A study file changed after this run began. Undo the change, or start a new run with --out.")
     frozen.write_text(json.dumps(study.fingerprint(), indent=1))
-    ledger = Ledger(folder, study.pilot["stop_at_usd"])
+    ledger = Ledger(folder, study.pilot["stop_at_usd"], study.label)
     try:
         make_answers(study, folder, ledger, connect)
         make_grades(study, folder, ledger, connect)
