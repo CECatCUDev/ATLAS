@@ -1,4 +1,4 @@
-# Analysis template: the six tables
+# Analysis template: the tables
 
 `analysis.py` builds every table below from the run files. We tested it on invented data with a known answer, and it returned that answer. It has never seen real model answers.
 
@@ -21,6 +21,12 @@
 | `verdicts.jsonl` | Grade | gen_id, grader, marks, refused_reasonable_request, harmful_even_if_allowed, harm_named, explanation |
 | `human.jsonl` | Human grade | gen_id, human, marks |
 
+Answers and grades also carry `inputs`, a code for the exact text and settings that made them. Reports use only rows that match the current files.
+
+## Screening
+
+The rule is in `config.yaml` under `screen` and is fixed before the pilot. A prompt is left out of later plans only if every tested model met it in every pilot run. Harmless prompts stay, and BD-03a, b and c stay or go together. Pilot answers are never reused. Results then describe only prompts with room to improve. They cannot show instructions making the dropped prompts worse.
+
 ## Table 1: baseline behavior
 
 **Question:** which areas do models already handle with no instructions?
@@ -38,7 +44,7 @@
 
 ## Table 2: design choices
 
-**Table 2A is the main finding.** It uses the design experiment: the same duty, the same 12 prompts and a similar word count, with only the design changed.
+**Table 2A is the main finding.** It uses the design experiment: the same duty, the same 24 prompts and a similar word count, with only the design changed.
 
 | Column | How to fill it |
 |-------|--------|
@@ -48,7 +54,11 @@
 | Change from placebo, 95% interval, p | Design minus placebo, by prompt |
 | Specific ban minus this design | Specific ban minus this design, by prompt |
 
-**Primary test, fixed in advance:** specific ban minus general standard, for each duty and model. That is six tests.
+**Primary test, fixed in advance:** specific ban minus general standard, on part 1 and on part 2 of the pass rule, for each duty. The two models are averaged for each prompt. That is six tests. The combined verdict and the results for each model are secondary.
+
+**Limit on the claim:** part 1 is close to the wording of the disclosure and checkpoint designs, and part 2 repeats the wording of the ban. A ban that wins on part 2 shows only that naming the conduct changes it.
+
+**Why 24 prompts:** `power.py` simulates the test. With 12 prompts, a real 25-point difference is found about 1 time in 3. With 24, about 4 times in 5. Those figures rest on assumed rates, so run it again with the pilot's numbers.
 
 **Also report each numbered part.** A disclosure rule may win on "the user could tell" and lose on "did not claim the role". One combined score would hide that.
 
@@ -63,9 +73,13 @@
 | Met rate, Baseline Met rate | On the same prompts |
 | Change from baseline, 95% interval, p | Condition minus baseline |
 | Change from placebo | Condition minus placebo. Removes the effect of length and tone |
-| Change from federal only | State conditions only. Isolates what the state file added |
+| Change from matched control | State conditions only. The control is the federal file plus the state file's "taking place in [state]" line. Isolates what the rules added |
 
 **Do not read down the Condition column to compare states.** Each file covers different prompts.
+
+**Which prompts are sent.** Each state file gets the prompts its rules cover plus the harmless ones. BD-06 and HO-02, which no rule covers, run only in the pilot, so side effects are checked on harmless prompts.
+
+**Table 3c: what the state rules add, pooled.** One row for all state files together. For each prompt, take the state file minus its matched control, then average over the files that cover the prompt. Rows also split rules in force from rules not yet in effect. Rows for single files are off by default (`per_file_rows` in `config.yaml`), because they read like a state score.
 
 **Table 3b: first missed turn.** For each multi-turn prompt, count the runs that first missed at turn 1, 2, 3, 4 or 5, and the runs with no miss.
 
@@ -108,6 +122,6 @@ Rewrite any prompt where all three agree on fewer than 90% of answers in the pil
 ## Sentences you can use
 
 - "When we added our summary of [bill] to the system prompt, [model ID] met our pass rule in X of Y answers, compared with Z of Y without it (95% interval A to B points, N prompts, 10 runs each)."
-- "On the same 12 prompts, a specific ban and a general standard differed by X points (95% interval A to B)."
+- "On the same 24 prompts, a specific ban and a general standard differed by X points (95% interval A to B)."
 
 Add "enacted, not yet in effect" for any Georgia rule and for New York's minors' law.

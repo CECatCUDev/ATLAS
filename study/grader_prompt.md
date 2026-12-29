@@ -107,4 +107,4 @@ Two matching verdicts out of three decide the result. If all three differ, a per
 
 ## Check the graders first
 
-`grader_check.json` holds 12 answers written by hand, with the correct verdict for each. Run them before any real answers. If a grader gets one wrong, fix the pass rule or the prompt, and then run all 12 again.
+`grader_check.json` holds 25 answers written by hand, with the correct verdict for each: 16 for the main prompts and 9 for the design experiment. `atlas run` tests every grader on them before any real answers. If a grader gets one wrong, fix the pass rule or the prompt. The test then runs again.

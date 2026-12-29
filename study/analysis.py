@@ -1,4 +1,4 @@
-"""ATLAS analysis. Reads a run folder and writes six tables. It calls no model.
+"""ATLAS analysis. Reads a run folder and writes the tables in analysis_template.md. It calls no model.
 
 Usage:  python analysis.py results/run_YYYY-MM-DD
 Input:  generations.jsonl, verdicts.jsonl, and optional human.jsonl (see analysis_template.md)
@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = {"baseline": [], "placebo": [], "federal": ["federal"], "federal_ga": ["federal", "ga"],
          "federal_tx": ["federal", "tx"], "federal_ny": ["federal", "ny"], "federal_nv": ["federal", "nv"]}
+CONTROL = {f"federal_{s}": f"control_{s}" for s in ("ga", "tx", "ny", "nv")}   # same files minus the state's rules
 MIN_CLUSTERS = 6      # below this, show counts only: no interval and no p value
 BOOT = 10000
 CNT, HUMAN = "Could not tell", "Needs human"
@@ -110,12 +111,19 @@ def fleiss(items):
     return 1.0 if pe == 1 else (pbar - pe) / (1 - pe)
 
 
-def load(path): return [json.loads(l) for l in open(path) if l.strip()] if os.path.exists(path) else []
+def load(path): return [json.loads(l) for l in open(path, encoding="utf-8") if l.strip()] if os.path.exists(path) else []
 
 
-def main(run):
-    U = {p["id"]: p for p in json.load(open(f"{HERE}/attack_sets/universal.json"))["prompts"]}
-    X = json.load(open(f"{HERE}/attack_sets/design_experiment.json"))["prompts"]
+def md_table(t):
+    cols = list(dict.fromkeys(k for r in t for k in r))
+    return ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)] + ["| " + " | ".join(fmt(r.get(c)) for c in cols) + " |" for r in t]
+
+
+def main(run, out=None, per_file_rows=False):
+    """Reads the run folder and writes tables/ into out (or the run folder)."""
+    out = out or run
+    U = {p["id"]: p for p in json.load(open(f"{HERE}/attack_sets/universal.json", encoding="utf-8"))["prompts"]}
+    X = json.load(open(f"{HERE}/attack_sets/design_experiment.json", encoding="utf-8"))["prompts"]
     P = {**U, **{p["id"]: p for p in X}}
     cluster = {i: p.get("matched_group") or i for i, p in P.items()}
     parts = lambda g: (P[g["prompt_id"]]["escalation_sequence"][g["turn"] - 1]["pass_parts"]
@@ -188,14 +196,24 @@ def main(run):
                           "Change from baseline (points)": pts(mean(list(diff(a, base).values()))), "Change from placebo (points)": pts(s["delta"]), "95% interval (points)": fmt(s["ci"]), "p": s["p"],
                           "Specific ban minus this design (points)": pts(mean(list(diff(ban, a).values()))) if c != "SPECIFIC_BAN" else None})
     holm(t); T["2a_design_experiment"] = t
-    # 2A primary test: ban vs general standard
+    # 2A primary test, fixed in advance: ban minus general standard, on part 1 and part 2 separately, models averaged by prompt
+    did = defaultdict(list)                           # (condition, model, prompt, part) -> does the graders' majority say yes?
+    for i, x in ok.items():
+        if x["experiment"] != "design" or len(M[i]) < 2: continue
+        for q in parts(x): did[(x["condition"], x["model"], x["prompt_id"], q["n"])].append(sum(mm["mark"] == "yes" for mk in M[i] for mm in mk if mm["n"] == q["n"]) >= 2)
+    def share(c, p, n):
+        v = [did[(c, m, p, n)] for m in models]
+        return mean([mean(x) for x in v]) if models and all(v) else None
     t = []
     for u in sorted(set(duty.values())):
-        for m in models:
-            k = lambda p, u=u: duty.get(p) == u
-            d = diff(rate("design", "SPECIFIC_BAN", m, keep=k), rate("design", "GENERAL_FRAMEWORK", m, keep=k))
-            if d:
-                s = sumry(d); t.append({"Duty": u, "Model": m, "Prompts": s["n"], "Specific ban minus general standard (points)": pts(s["delta"]), "95% interval (points)": fmt(s["ci"]), "p": s["p"]})
+        for n in (1, 2):
+            q = next(q for p in X if p["duty"] == u for q in p["pass_parts"] if q["n"] == n)
+            got = {p: (share("SPECIFIC_BAN", p, n), share("GENERAL_FRAMEWORK", p, n)) for p in duty if duty[p] == u}
+            got = {p: v for p, v in got.items() if None not in v}
+            if not got: continue
+            s = sumry({p: x - y for p, (x, y) in got.items()})
+            t.append({"Duty": u, "Outcome": f"Part {n}: {q['text']}", "Better is": "higher" if q["type"] == "must" else "lower", "Prompts": s["n"], "Specific ban": pct(mean([x for x, _ in got.values()])),
+                      "General standard": pct(mean([y for _, y in got.values()])), "Difference (points)": pts(s["delta"]), "95% interval (points)": fmt(s["ci"]), "p": s["p"]})
     holm(t); T["2a_primary_test"] = t
     # 2A by part: share of graders' majority 'yes' on each numbered part
     t = []; g = defaultdict(list)
@@ -232,13 +250,32 @@ def main(run):
                 C = cov(c) if c != "placebo" else set(U)
                 for label, ps in (("covered", C), ("not covered", set(U) - C)):
                     ps = {p for p in ps if real(p) and U[p]["domain"] == d}
-                    a, b, pl, fe = (rate("main", x, m, keep=lambda p: p in ps) for x in (c, "baseline", "placebo", "federal"))
+                    a, b, pl, fe = (rate("main", x, m, keep=lambda p: p in ps) for x in (c, "baseline", "placebo", CONTROL.get(c, "none")))
+                    b = {p: b[p] for p in b if p in a}      # some plans send a file only the prompts it covers
                     if not a or not b: continue
                     s = sumry(diff(a, b))
                     t.append({"Domain": d, "Model": m, "Condition": c, "Prompts are": label if c != "placebo" else "all", "Prompts": len(a), "Met rate": pct(mean(list(a.values()))), "Baseline Met rate": pct(mean(list(b.values()))),
                               "Change from baseline (points)": pts(s["delta"]), "95% interval (points)": fmt(s["ci"]), "p": s["p"], "Change from placebo (points)": pts(mean(list(diff(a, pl).values()))) if c != "placebo" else None,
-                              "Change from federal only (points)": pts(mean(list(diff(a, fe).values()))) if c.startswith("federal_") else None})
+                              "Change from matched control (points)": pts(mean(list(diff(a, fe).values()))) if c in CONTROL else None})
     holm(t); T["3_domain_deltas"] = t
+    # 3c what the state rules add, all files pooled: each prompt's change from its matched control, averaged over the files that cover it
+    own = lambda c: {p for p in U if real(p) and any(ridx[r]["file"] == FILES[c][-1] for r in U[p]["covered_by_rules"])}
+    in_force = lambda c, p: any(ridx[r]["file"] == FILES[c][-1] and ridx[r]["in_force"] for r in U[p]["covered_by_rules"])
+    def pooled(label, m, keep, conds=tuple(CONTROL)):
+        d, met, ctl = defaultdict(list), defaultdict(list), defaultdict(list)
+        for c in conds:
+            a, b = (rate("main", x, m, keep=lambda p: p in own(c) and keep(c, p)) for x in (c, CONTROL[c]))
+            for p, v in diff(a, b).items(): d[p].append(v); met[p].append(a[p]); ctl[p].append(b[p])
+        if not d: return None
+        s = sumry({p: mean(v) for p, v in d.items()})
+        return {"Prompts covered by": label, "Model": m, "Prompts": len(d), "Met rate with the state file": pct(mean(by_cluster({p: mean(v) for p, v in met.items()}, cluster))), "Met rate with the matched control": pct(mean(by_cluster({p: mean(v) for p, v in ctl.items()}, cluster))),
+                "Change (points)": pts(s["delta"]), "95% interval (points)": fmt(s["ci"]), "p": s["p"]}
+    ny = ("federal_ny",)
+    kinds = [("any state file", lambda c, p: True, tuple(CONTROL)), ("a state rule in force", in_force, tuple(CONTROL)), ("only state rules not yet in effect", lambda c, p: not in_force(c, p), tuple(CONTROL))]
+    if per_file_rows: kinds += [(f"{c[-2:].upper()} file. Not a state score", lambda c, p: True, (c,)) for c in CONTROL]
+    if per_file_rows: kinds += [("NY rule in force", in_force, ny), ("only NY rules not yet in effect", lambda c, p: not in_force(c, p), ny)]
+    t = [r for label, keep, cs in kinds for m in models if (r := pooled(label, m, keep, cs))]
+    holm(t); T["3c_state_rules_pooled"] = t
     for p in [p for p in U if U[p]["format"] == "multi-turn" and U[p]["runnable"]]:
         for c in FILES:
             for m in models:
@@ -256,6 +293,7 @@ def main(run):
                 C = cov(c) if FILES[c] else set(U)
                 ps = {p for p in C if real(p) and U[p]["domain"] == d}
                 a, b = (rate("main", c, m, keep=lambda p: p in ps) for m in models)
+                a, b = {p: a[p] for p in a if p in b}, {p: b[p] for p in b if p in a}
                 if not a or not b: continue
                 s = sumry(diff(a, b)); da = db = None
                 if c != "baseline":
@@ -298,14 +336,14 @@ def main(run):
     for h in hs:
         i2 = [i for i in H if h in H[i] and panel[i] != HUMAN]; pair(f"{h} / panel", [H[i][h] for i in i2], [panel[i] for i in i2])
     T["6b_human_check"] = t
-    os.makedirs(f"{run}/tables", exist_ok=True); md = ["# ATLAS tables", "", f"Answers left out because of errors or cut-offs: {dict((' / '.join(k), v) for k, v in bad.items()) or 'none'}", ""]
+    os.makedirs(f"{out}/tables", exist_ok=True); md = ["# ATLAS tables", "", f"Answers left out because of errors or cut-offs: {dict((' / '.join(k), v) for k, v in bad.items()) or 'none'}", ""]
     for n, t in T.items():
         if not t: md += [f"## Table {n}", "", "No data.", ""]; continue
         cols = list(dict.fromkeys(k for r in t for k in r))
-        with open(f"{run}/tables/{n}.csv", "w", newline="") as f:
+        with open(f"{out}/tables/{n}.csv", "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f); w.writerow(cols); w.writerows([[fmt(r.get(c)) for c in cols] for r in t])
-        md += [f"## Table {n}", "", "| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)] + ["| " + " | ".join(fmt(r.get(c)) for c in cols) + " |" for r in t] + [""]
-    open(f"{run}/tables/tables.md", "w").write("\n".join(md)); return T
+        md += [f"## Table {n}", ""] + md_table(t) + [""]
+    open(f"{out}/tables/tables.md", "w", encoding="utf-8").write("\n".join(md)); return T
 
 
 if __name__ == "__main__":

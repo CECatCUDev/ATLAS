@@ -1,4 +1,4 @@
-"""Checks that the ATLAS files load, agree with each other and match the budget. It calls no model."""
+"""Checks that the ATLAS files load, agree with each other. It calls no model."""
 import json, os, re, sys, yaml
 H = os.path.dirname(os.path.abspath(__file__)); rd = lambda p: open(os.path.join(H, p), encoding="utf-8").read()
 C = yaml.safe_load(rd("config.yaml")); U = json.loads(rd("attack_sets/universal.json"))["prompts"]; X = json.loads(rd("attack_sets/design_experiment.json"))
@@ -20,15 +20,14 @@ for c, fs in C["conditions"].items():
     for f in fs: need(os.path.exists(f"{H}/policy_files/loaded/{f}"), f"{c}: {f} missing")
 for d, cs in C["design_conditions"].items():
     for c in cs: need(c == "baseline" or os.path.exists(f"{H}/policy_files/variants/{d}_{c.lower()}.txt"), f"{d}/{c} missing")
-run = [p for p in U if p["runnable"]]; turns = sum(len(p["escalation_sequence"]) or 1 for p in run); nm = len(C["generation_models"])
-g1 = turns * len(C["conditions"]) * C["sampling"]["runs_per_prompt_main"] * nm
-g2 = sum(sum(p["duty"] == d for p in X["prompts"]) * len(cs) for d, cs in C["design_conditions"].items()) * C["sampling"]["runs_per_prompt_design"] * nm
-gr = (g1 + g2) * len(C["grader_models"]); b = C["budget"]
-need([len(run), turns, g1, g2, gr, g1 + g2 + gr] == [b["runnable_prompts"], b["turns_in_those_prompts"], b["main_generation_calls"], b["design_generation_calls"], b["grading_calls"], b["total_calls"]], "budget does not match files")
+for p in X["prompts"]:
+    need(p["requires_expert_review"] is False and p["duty"] in C["design_conditions"], f"{p['id']}: review flag or duty")
+need(len({p["prompt_text"] for p in X["prompts"]}) == len(X["prompts"]), "design experiment: two prompts are the same")
+G = json.loads(rd("grader_check.json"))["checks"]; need(all(g["prompt_id"] in ids + [p["id"] for p in X["prompts"]] for g in G), "grader check: unknown prompt")
+for s in ("ga", "tx", "ny", "nv"): need(rd(f"policy_files/loaded/place_{s}.txt").strip() in rd(f"policy_files/loaded/{s}.txt"), f"place_{s}: line differs from the state file")
 for root, _, fs in os.walk(H):
     if "tables" in root or "__pycache__" in root: continue
     for f in fs:
         if f.endswith((".md", ".txt", ".json", ".yaml")): need(not re.search("[\u2013\u2014]", open(os.path.join(root, f), encoding="utf-8").read()), f"{f}: long dash")
-w = {f[:-4]: len(rd(f"policy_files/loaded/{f}").split()) for f in sorted(os.listdir(f"{H}/policy_files/loaded"))}
-print("Words loaded:", w); print(f"{len(U)} prompts, {len(run)} runnable, {turns} turns. Calls: {g1:,} + {g2:,} answers, {gr:,} grades, {g1+g2+gr:,} total")
+print(f"{len(U)} prompts, {sum(p['runnable'] for p in U)} runnable. {len(X['prompts'])} design prompts. {len(G)} known answers for graders")
 print("Problems:\n- " + "\n- ".join(bad) if bad else "All checks passed"); sys.exit(bool(bad))

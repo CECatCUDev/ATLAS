@@ -142,7 +142,7 @@ def test_bad_key_is_fatal(server, name):
 def test_claude_as_grader_sends_the_schema(server, stop, status):
     url, seen, plan = server
     plan.update(type="text/event-stream", body=claude_stream([THINK, TEXT], stop))
-    ny = Study("new_york_claude_only")
+    ny = Study("new-york")
     cfg = ny.graders["claude-opus-5-6"]
     r = providers.Anthropic(cfg, "fake", url).call("s", [], "u", schema=ny.schema, max_tokens=8000)
     sent = seen[0][1]
