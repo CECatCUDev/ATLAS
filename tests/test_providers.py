@@ -136,3 +136,23 @@ def test_bad_key_is_fatal(server, name):
     plan.update(status=401, body={"error": {"message": "bad key", "code": 401, "type": "authentication_error"}})
     with pytest.raises(providers.FatalError):
         make(name, url).call("SET", [], "one")
+
+
+@pytest.mark.parametrize("stop,status", [("end_turn", "ok"), ("schema_enforcement_failed", "truncated")])
+def test_claude_as_grader_sends_the_schema(server, stop, status):
+    url, seen, plan = server
+    plan.update(type="text/event-stream", body=claude_stream([THINK, TEXT], stop))
+    ny = Study("new-york")
+    cfg = ny.graders["claude-opus-5-6"]
+    r = providers.Anthropic(cfg, "fake", url).call("s", [], "u", schema=ny.schema, max_tokens=8000)
+    sent = seen[0][1]
+    assert r.status == status and sent["model"] == "claude-opus-5-6" and sent["max_tokens"] == 8000
+    assert sent["output_config"] == {"effort": "medium", "format": {"type": "json_schema", "schema": ny.schema}}
+    assert not {"temperature", "thinking", "fallbacks"} & set(sent)
+
+
+def test_running_out_of_credit_stops_the_run(server):
+    url, _, plan = server
+    plan.update(status=400, body={"type": "error", "error": {"type": "invalid_request_error", "message": "Your credit balance is too low"}})
+    with pytest.raises(providers.FatalError, match="credit balance"):
+        make("claude-sonnet-5-6", url).call("s", [], "u")

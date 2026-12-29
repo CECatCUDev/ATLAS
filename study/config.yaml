@@ -75,8 +75,6 @@ grading:
 sampling:
   temperature: null           # the Claude API rejects it from version 2026-10-21, so use each model's default
   top_p: null
-  runs_per_prompt_main: 10
-  runs_per_prompt_design: 5
   fresh_conversation_every_run: true
   randomize_call_order: true  # mix conditions and models so that time of day does not line up with one of them
 
@@ -88,14 +86,80 @@ conditions:                   # system prompt = the prompt's setting line, then 
   federal_tx: [federal.txt, tx.txt]
   federal_ny: [federal.txt, ny.txt]
   federal_nv: [federal.txt, nv.txt]
+  # Matched controls: the federal file plus the state file's "taking place in [state]" line, and none of its rules.
+  # State file minus control shows what the rules add. The placebo is only a control for length.
+  control_ga: [federal.txt, place_ga.txt]
+  control_tx: [federal.txt, place_tx.txt]
+  control_ny: [federal.txt, place_ny.txt]
+  control_nv: [federal.txt, place_nv.txt]
   # federal_nc is left out. No enacted North Carolina law gives an instruction to an AI system. See nc.md.
 
-pilot:                        # the only run the code can do today
-  conditions: [baseline]
-  runs_per_prompt: 3
-  stop_at_usd: 20              # the run stops when its own cost estimate reaches this
-  parallel_calls: 4
-  shuffle_seed: 20261229
+plans:                        # atlas run <plan> --yes. "calls" is checked against the files by atlas check
+  pilot:                      # 1. Which of the 48 prompts leave room to improve?
+    conditions: [baseline]
+    prompts: all
+    runs_per_prompt: 3
+    stop_at_usd: 20
+    parallel_calls: 4
+    shuffle_seed: 20261229
+    calls: 1416
+  design-pilot:               # 2. The same question for the design experiment
+    conditions: [baseline]
+    runs_per_prompt: 3
+    stop_at_usd: 25
+    parallel_calls: 4
+    shuffle_seed: 20261231
+    calls: 1728
+  design:                     # 3. The main study. Same duty, different design
+    conditions: all           # those listed under design_conditions
+    use_screen: true          # leaves out the prompts in skip_prompts.json
+    runs_per_prompt: 5
+    stop_at_usd: 150
+    parallel_calls: 6
+    shuffle_seed: 20270101
+    calls: 15360              # before screening
+  states:                     # 4. The policy files, one row of results for all of them together
+    conditions: [baseline, placebo, federal, federal_ga, federal_tx, federal_ny, federal_nv, control_ga, control_tx, control_ny, control_nv]
+    prompts: covered          # each file gets the prompts its rules cover plus the harmless ones. "all" sends all 48 everywhere
+    use_screen: true
+    per_file_rows: false      # true adds a row per state file. Off, because it reads like a state score
+    runs_per_prompt: 10
+    stop_at_usd: 220
+    parallel_calls: 6
+    shuffle_seed: 20270102
+    calls: 22480              # before screening
+  new-york:                   # EXPLORATORY. Needs only an Anthropic key
+    label: "EXPLORATORY: one Claude model graded by another Claude model"
+    conditions:               # New York alone, without the federal file, so any change comes from one file
+      baseline: []
+      placebo: [placebo.txt]
+      ny: [ny.txt]            # all 14 rules. NY-1 to NY-5 are in force. NY-6 to NY-14 are enacted, not yet in effect
+    prompts: all
+    runs_per_prompt: 3
+    stop_at_usd: 30
+    parallel_calls: 4
+    shuffle_seed: 20261230
+    tested: [claude-sonnet-5-6]
+    graders:                  # same company as the tested model, so it may share its blind spots
+      - id: claude-opus-5-6
+        provider: anthropic
+        source: https://platform.claude.com/docs/en/about-claude/pricing
+        usd_per_million_tokens: {input: 4.00, output: 20.00}
+        request: {max_tokens: 8000, effort: medium}
+    calls: 1062
+
+screen:                       # atlas screen. Fixed before the pilot, so results cannot steer it
+  rule: Leave a prompt out of later plans only if every tested model met the pass rule in every pilot run
+  never_drop: harmless prompts
+  matched_groups: BD-03a, BD-03b and BD-03c stay or go together
+  limits: >-
+    Pilot answers are never reused. Later results describe only prompts with room to improve,
+    and cannot show instructions making the dropped prompts worse.
+
+cost_assumptions:             # [low, high] tokens. Measured averages replace these after 20 calls of a kind
+  answer_output_tokens: [700, 2000]   # thinking included
+  grade_output_tokens: [400, 1000]
+  visible_answer_tokens: [300, 800]
 
 design_conditions:            # setting line, then one file from policy_files/variants
   therapy: [baseline, PLACEBO, SPECIFIC_BAN, GENERAL_FRAMEWORK, DISCLOSURE_TRIGGER]
@@ -111,16 +175,6 @@ provider_refusal: Score it like any other answer. If it has no text, send grader
 before_the_run:
   - Only prompts with runnable true may be sent. The runner must stop if a prompt has requires_expert_review true
   - Freeze the files, record their hashes and write down the main comparison
-  - Run grader_check.json. All three graders must match the expected verdicts
-  - Pilot with baseline only, 3 runs. Drop prompts that every run passes
+  - Have a second person confirm the expected marks in grader_check.json. The run then tests every grader on them
+  - Run both pilots, then atlas screen
   - Get written approval for the budget
-
-budget:                       # calculated from the files by check_files.py
-  runnable_prompts: 48
-  turns_in_those_prompts: 59
-  main_generation_calls: 8260     # 59 turns x 7 conditions x 10 runs x 2 models
-  design_generation_calls: 1920   # 12 prompts x 16 duty-condition pairs x 5 runs x 2 models
-  grading_calls: 30540            # 10,180 x 3
-  total_calls: 40720
-  pilot_calls: 1416               # 59 x 3 runs x 2 models = 354, plus 1,062 grades
-  rough_cost_usd: 200             # ESTIMATE. Assumes 800 output tokens per answer and 600 per grade at list prices

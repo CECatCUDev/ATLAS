@@ -2,7 +2,7 @@ from setuptools import setup
 
 setup(
     name="atlas",
-    version="0.2.0",
+    version="0.3.0",
     description="ATLAS: does adding written instructions to a system prompt change model answers?",
     author="Chris Cloete",
     packages=["atlas"],
