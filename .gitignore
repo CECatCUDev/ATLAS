@@ -13,3 +13,12 @@ results/exports/
 
 # OS
 .DS_Store
+
+# Everything a run produces
+results/
+.env.*
+!.env.example
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
